@@ -1593,19 +1593,9 @@ html body *:not(.no-upper):not([type=password]):not([type=email]):not([type=url]
           <label style="font-size:11px;font-weight:700;color:var(--amber-text);text-transform:uppercase;letter-spacing:1px;"><i class="ti ti-calendar-due"></i> Parcelamento</label>
           <div style="display:flex;align-items:center;gap:8px;">
             <span style="font-size:12px;color:var(--text3);">Numero de parcelas:</span>
-            <select id="v-num-parcelas" onchange="gerarParcelas()" style="border:1px solid var(--border2);border-radius:var(--radius);padding:5px 8px;font-size:13px;background:var(--bg2);color:var(--text);">
-              <option value="1">1x (a vista)</option>
-              <option value="2">2x</option>
-              <option value="3">3x</option>
-              <option value="4">4x</option>
-              <option value="5">5x</option>
-              <option value="6">6x</option>
-              <option value="8">8x</option>
-              <option value="10">10x</option>
-              <option value="12">12x</option>
-            </select>
-            <span style="font-size:12px;color:var(--text3);">1 venc.:</span>
-            <input type="date" id="v-venc-1a" onchange="gerarParcelas()" style="border:1px solid var(--border2);border-radius:var(--radius);padding:5px 8px;font-size:12px;background:var(--bg2);color:var(--text);">
+            <input type="number" id="v-num-parcelas" min="1" max="60" step="1" value="1" oninput="gerarParcelas()" style="width:70px;border:1px solid var(--border2);border-radius:var(--radius);padding:5px 8px;font-size:13px;background:var(--bg2);color:var(--text);">
+            <span id="v-venc-wrap" style="display:inline-flex;align-items:center;gap:8px;"><span style="font-size:12px;color:var(--text3);">1 venc.:</span>
+            <input type="date" id="v-venc-1a" onchange="gerarParcelas()" style="border:1px solid var(--border2);border-radius:var(--radius);padding:5px 8px;font-size:12px;background:var(--bg2);color:var(--text);"></span>
           </div>
         </div>
         <div id="v-parcelas-lista" style="display:flex;flex-direction:column;gap:6px;"></div>
@@ -5190,9 +5180,11 @@ function salvarVenda(){
           valor: p.valor,
           venc: p.venc,
           data: venda.data,
-          status: 'pendente'
+          status: 'pendente',
+          parcNum: p.num, parcTotal: parcelas.length
         });
       });
+      venda.numParcelas = parcelas.length; S.set('vendas', vendas);
       S.set('faturas',faturas);
       alert('Venda salva!\n\n' + parcelas.length + ' parcelas criadas em Contas a Receber.\n' +
             parcelas.map(function(p){ return p.num+'x '+fmt(p.valor)+' - Venc: '+fmtD(p.venc); }).join('\n'));
@@ -7391,13 +7383,15 @@ function salvarCompra() {
   var criarOutraConta = false;
   if(contaExistente && valorLancamento > 0) {
     // Antes isso era silencioso: a conta simplesmente nao era criada. Agora o usuario decide.
+    var _grpEx = contasPagar.filter(function(cp) { return cp.tipo === 'compra' && cp.nfRef === nf && cp.fornNome === fornNome; });
+    var _grpTot = _grpEx.reduce(function(t, cp) { return t + (parseFloat(cp.valor) || 0); }, 0);
     criarOutraConta = confirm('Ja existe uma conta a pagar para a NF ' + nf + ' de ' + (fornNome || 'este fornecedor') + ':\n' +
-      fmt(contaExistente.valor) + ' - ' + String(contaExistente.status || '').toUpperCase() + ' - venc. ' + (contaExistente.venc || '') + '\n\n' +
+      (_grpEx.length > 1 ? fmt(_grpTot) + ' em ' + _grpEx.length + ' parcelas' : fmt(contaExistente.valor) + ' - ' + String(contaExistente.status || '').toUpperCase() + ' - venc. ' + (contaExistente.venc || '')) + '\n\n' +
       'OK = criar OUTRA conta de ' + fmt(valorLancamento) + ' para este lancamento\n' +
       'Cancelar = manter so a conta existente (se este lancamento for uma repeticao da mesma nota)');
   }
 
-  var contaCriada = false, contaValor = 0, pgtoImediato = false;
+  var contaCriada = false, contaValor = 0, pgtoImediato = false, parcCompra = 1;
   var valorDaConta = criarOutraConta ? valorLancamento : totalCompra;
   if((!contaExistente || criarOutraConta) && valorDaConta > 0) {
     // Detectar se ja foi pago pelo metodo de pagamento
@@ -7409,7 +7403,7 @@ function salvarCompra() {
       (nf ? ' - NF ' + nf : '') +
       ' (' + itensRegistrados.length + ' item(s))' + (criarOutraConta ? ' - adicional' : '');
 
-    contasPagar.unshift({
+    var _contaBase = {
       id: Date.now() + 9999,
       tipo: 'compra',
       desc: descConta,
@@ -7421,7 +7415,12 @@ function salvarCompra() {
       status: statusConta,
       pgto: pgto || '',
       obs: itensRegistrados.join(', ')
-    });
+    };
+    // Parcelas (modulo akp-parcelas): 1 conta por parcela; sem o modulo ou com 1x, segue igual a antes
+    var _contasNovas = [_contaBase];
+    try { if(window.AKPParcelas && AKPParcelas.expandirCompra) _contasNovas = AKPParcelas.expandirCompra(_contaBase); } catch(e) { _contasNovas = [_contaBase]; }
+    if(_contasNovas.length > 1) { pgtoImediato = false; parcCompra = _contasNovas.length; }
+    for(var _ci = _contasNovas.length - 1; _ci >= 0; _ci--) contasPagar.unshift(_contasNovas[_ci]);
     S.set('contas_pagar', contasPagar);
     if(typeof renderContasPagar === 'function') renderContasPagar();
     if(typeof renderKpisCP === 'function') renderKpisCP();
@@ -7433,7 +7432,7 @@ function salvarCompra() {
   if(estoqueAtualizado.length) msg += '\nEstoque atualizado: ' + estoqueAtualizado.join(', ');
   if(impressorasAtivas.length) msg += '\nImpressora(s): ' + impressorasAtivas.join('\n');
   if(contaCriada) {
-    msg += '\n\nConta a pagar ' + (criarOutraConta ? 'adicional ' : '') + 'criada: ' + fmt(contaValor) + ' (' + (pgtoImediato ? 'PAGO' : 'PENDENTE') + ')' +
+    msg += '\n\nConta a pagar ' + (criarOutraConta ? 'adicional ' : '') + 'criada: ' + fmt(contaValor) + ' (' + (parcCompra > 1 ? parcCompra + ' PARCELAS PENDENTES' : (pgtoImediato ? 'PAGO' : 'PENDENTE')) + ')' +
            '\nVeja em Financeiro > Contas a pagar.';
   } else if(contaExistente) {
     msg += '\n\nNenhuma conta nova foi criada: a NF ' + nf + ' ja tem conta a pagar (' + fmt(contaExistente.valor) + ', ' +
@@ -18586,5 +18585,284 @@ document.addEventListener('DOMContentLoaded', function() {
   };
 })();
 </script>
+<script id="akp-parcelas">
+/* ===== AKP · PARCELAS (quantidade de parcelas em Vendas, Contas a Receber, Compras e Contas a Pagar) =====
+   Modulo aditivo: para remover, apague este bloco <script id="akp-parcelas">.
+   Regras: valor informado = TOTAL; parcelas mensais; ultima parcela leva a sobra de centavos;
+   dia de vencimento preservado (31 -> ultimo dia do mes quando o mes e menor); maximo 60. */
+(function(){
+  var MAX = 60;
+  function $(id){ return document.getElementById(id); }
+  function pad(n){ return (n<10?'0':'')+n; }
+  function hj(){ return (typeof hoje==='function') ? hoje() : new Date().toISOString().slice(0,10); }
+  function brl(v){ return (typeof fmt==='function') ? fmt(v) : 'R$ '+(+v||0).toFixed(2).replace('.',','); }
+  function dbr(d){ return (typeof fmtD==='function') ? fmtD(d) : d; }
+  function envolver(nome,fn){ var o=window[nome]; if(typeof o!=='function') return; window[nome]=function(){ return fn(o,this,arguments); }; }
+  function up(s){ return (typeof upper==='function') ? upper(s) : String(s||'').toUpperCase(); }
+
+  /* ---- matematica ---- */
+  function normN(v){ var n=parseInt(v,10); if(isNaN(n)||n<1) return 1; return n>MAX?MAX:n; }
+  function dividir(total, n){
+    var c = Math.round((+total||0)*100), base = Math.floor(c/n), r = [];
+    for(var i=0;i<n-1;i++) r.push(base/100);
+    r.push((c-base*(n-1))/100);
+    return r;
+  }
+  function addMes(iso, k){
+    if(!iso) return '';
+    var p = iso.split('-'), y=+p[0], m=+p[1]-1, d=+p[2];
+    var t = new Date(y, m+k, 1);
+    var last = new Date(t.getFullYear(), t.getMonth()+1, 0).getDate();
+    return t.getFullYear()+'-'+pad(t.getMonth()+1)+'-'+pad(Math.min(d,last));
+  }
+  function addDias(iso, n){ var d=new Date(iso+'T00:00:00'); d.setDate(d.getDate()+n); return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate()); }
+  function plano(total, n, venc1){
+    var v = dividir(total,n), r=[];
+    for(var i=0;i<n;i++) r.push({num:i+1, valor:v[i], venc:addMes(venc1,i)});
+    return r;
+  }
+  function resumo(total, n, venc1){
+    if(!(total>0) || n<2) return '';
+    var p = plano(total,n,venc1), a=p[0].valor, z=p[n-1].valor;
+    var txt = (a===z) ? n+'x de '+brl(a) : (n-1)+'x de '+brl(a)+' + 1x de '+brl(z);
+    if(venc1) txt += ' · '+dbr(p[0].venc)+' a '+dbr(p[n-1].venc);
+    return txt;
+  }
+  function campo(label, inner){ return '<div class="field akp-parc-field"><label>'+label+'</label>'+inner+'</div>'; }
+  var ESTILO_IN = 'border:1px solid var(--border2);border-radius:var(--radius);padding:8px 10px;font-size:13px;background:var(--bg2);color:var(--text);width:100%;';
+
+  /* ================= VENDAS ================= */
+  function nVenda(){ return normN(($('v-num-parcelas')||{}).value); }
+  function statusSel(){ return $('v-status-pgto'); }
+
+  window.toggleParcelas = function(){
+    var wrap=$('v-parcelas-wrap'); if(!wrap) return;
+    wrap.style.display='block';
+    var pgto=($('v-pgto')||{}).value||'', st=statusSel();
+    if((pgto==='A prazo'||pgto==='Boleto') && st && !st.disabled) st.value='pendente';
+    var v1=$('v-venc-1a');
+    if(v1 && !v1.value) v1.value = addDias(hj(),30);
+    window.gerarParcelas();
+  };
+
+  window.gerarParcelas = function(){
+    var wrap=$('v-parcelas-wrap'); if(!wrap) return;
+    var inp=$('v-num-parcelas'), n=nVenda();
+    if(inp && inp.value!=='' && String(n)!==String(inp.value) && +inp.value>MAX) inp.value=n;
+    var total=parseFloat(($('v-total')||{}).value)||0;
+    var st=statusSel();
+    if(st){ if(n>1){ st.value='pendente'; st.disabled=true; } else { st.disabled=false; } }
+    var pend = n>1 || (st && st.value==='pendente');
+    var vw=$('v-venc-wrap'); if(vw) vw.style.display = pend ? 'inline-flex' : 'none';
+    var lista=$('v-parcelas-lista'), res=$('v-parcelas-resumo');
+    if(!lista) return;
+    if(n<2){
+      lista.innerHTML='';
+      if(res) res.textContent = pend ? 'Parcela unica — vence na data informada.' : 'Pagamento a vista (1x). Para parcelar, aumente o numero de parcelas.';
+      return;
+    }
+    if(!(total>0)){ lista.innerHTML=''; if(res) res.textContent='Adicione os itens da venda para calcular as parcelas.'; return; }
+    var v1=($('v-venc-1a')||{}).value||'';
+    var p=plano(total,n,v1), h='';
+    p.forEach(function(x,i){
+      h += '<div style="display:flex;align-items:center;gap:10px;padding:6px 10px;background:var(--bg2);border-radius:var(--radius);">'+
+        '<span style="font-size:11px;font-weight:700;color:var(--amber-text);min-width:34px;">'+x.num+'/'+n+'</span>'+
+        '<span style="font-size:13px;font-weight:700;color:var(--text);flex:1;">'+brl(x.valor)+'</span>'+
+        '<div style="display:flex;align-items:center;gap:6px;"><span style="font-size:11px;color:var(--text3);">Venc.:</span>'+
+        '<input type="date" id="v-parc-venc-'+i+'" value="'+x.venc+'" style="border:1px solid var(--border2);border-radius:var(--radius);padding:4px 8px;font-size:12px;background:var(--bg3);color:var(--text);"></div></div>';
+    });
+    lista.innerHTML=h;
+    if(res) res.textContent = resumo(total,n,v1)+' | Total: '+brl(total)+' | Status fixado em PENDENTE ate cada parcela ser recebida.';
+  };
+
+  window.coletarParcelas = function(){
+    try{
+      var n=nVenda(), st=(statusSel()||{}).value;
+      if(n===1 && st!=='pendente') return [];               // a vista e pago: sem fatura parcelada
+      var total=parseFloat(($('v-total')||{}).value)||0;
+      var v1=($('v-venc-1a')||{}).value||'';
+      var p=plano(total,n,v1);
+      return p.map(function(x,i){
+        var el=$('v-parc-venc-'+i);
+        return {num:x.num, valor:x.valor, venc:(el&&el.value)?el.value:x.venc, status:'pendente'};
+      });
+    }catch(e){ console.warn('coletarParcelas erro:',e); return []; }
+  };
+
+  function resetVenda(){
+    var i=$('v-num-parcelas'); if(i) i.value=1;
+    var st=statusSel(); if(st){ st.disabled=false; st.value='pago'; }
+    var v1=$('v-venc-1a'); if(v1) v1.value='';
+    var l=$('v-parcelas-lista'); if(l) l.innerHTML='';
+    window.toggleParcelas();
+  }
+  envolver('showFormVenda', function(o,t,a){ var r=o.apply(t,a); try{ resetVenda(); }catch(e){} return r; });
+  envolver('salvarVenda', function(o,t,a){
+    var r=o.apply(t,a);
+    try{ var f=$('form-venda'); if(f && f.style.display==='none') resetVenda(); }catch(e){}
+    return r;
+  });
+
+  /* ================= CONTAS A RECEBER (fatura manual) ================= */
+  function nFat(){ return normN(($('fat-parcelas')||{}).value); }
+  function prevFat(){
+    var el=$('fat-parc-prev'); if(!el) return;
+    var n=nFat(), v=parseFloat(($('fat-valor')||{}).value)||0;
+    var v1=($('fat-venc')||{}).value || addMes(($('fat-data')||{}).value||hj(),1);
+    el.textContent = n>1 ? (v>0 ? resumo(v,n,v1) : 'Informe o valor para ver as parcelas.')+(($('fat-venc')||{}).value?'':' (1o vencimento sugerido: 1 mes apos a emissao)') : '';
+  }
+  function injFat(){
+    var g=document.querySelector('#form-fatura .grid2'); if(!g || $('fat-parcelas')) return;
+    var d=document.createElement('div'); d.className='field akp-parc-field';
+    d.innerHTML='<label>Parcelas</label><input type="number" id="fat-parcelas" min="1" max="'+MAX+'" step="1" value="1">'+
+      '<div id="fat-parc-prev" style="font-size:11px;color:var(--text3);margin-top:4px;"></div>';
+    g.appendChild(d);
+    ['input','change'].forEach(function(ev){
+      ['fat-parcelas','fat-valor','fat-venc','fat-data'].forEach(function(id){ var e=$(id); if(e) e.addEventListener(ev,prevFat); });
+    });
+  }
+  envolver('abrirFormFatura', function(o,t,a){
+    var r=o.apply(t,a);
+    try{ injFat(); if(a[0]<0){ var p=$('fat-parcelas'); if(p) p.value=1; prevFat(); } }catch(e){}
+    return r;
+  });
+  envolver('salvarFatura', function(o,t,a){
+    var n=nFat();
+    if(n<2) return o.apply(t,a);
+    var cliente=up(($('fat-cliente')||{}).value), desc=up(($('fat-desc')||{}).value), valor=parseFloat(($('fat-valor')||{}).value)||0;
+    if(!cliente){ alert('Informe o cliente.'); return; }
+    if(!desc){ alert('Informe a descricao.'); return; }
+    if(!valor){ alert('Informe o valor.'); return; }
+    var data=($('fat-data')||{}).value||hj();
+    var v1=($('fat-venc')||{}).value || addMes(data,1);
+    var pgto=($('fat-pgto')||{}).value||'Pix';
+    var p=plano(valor,n,v1), grupo=Date.now();
+    for(var i=n-1;i>=0;i--){
+      faturas.unshift({ id:grupo+i, cliente:cliente, descricao:desc+' - Parcela '+p[i].num+'/'+n, valor:p[i].valor, recebido:0,
+        data:data, venc:p[i].venc, pgto:pgto, status:'pendente', parcNum:p[i].num, parcTotal:n, parcGrupo:grupo });
+    }
+    S.set('faturas', faturas);
+    $('form-fatura').style.display='none';
+    var pe=$('fat-parcelas'); if(pe) pe.value=1; prevFat();
+    if(typeof renderContas==='function') renderContas();
+    alert(n+' parcelas criadas em Contas a Receber:\n'+p.map(function(x){ return x.num+'/'+n+'  '+brl(x.valor)+'  venc. '+dbr(x.venc); }).join('\n'));
+  });
+
+  /* ================= COMPRAS ================= */
+  function nCompra(){ return normN(($('cpc-parcelas')||{}).value); }
+  function totalCompra(){
+    var c=$('cp-itens-lista'), t=0; if(!c) return 0;
+    c.querySelectorAll('div[id^="cpitem_"]').forEach(function(el){
+      var e=el.querySelector('input[id$="-total"]'); t+=parseFloat(e?e.value:0)||0;
+    });
+    return t;
+  }
+  function prevCompra(){
+    var el=$('cpc-prev'), vw=$('cpc-venc-wrap'); if(!el) return;
+    var n=nCompra(); if(vw) vw.style.display = n>1 ? 'block':'none';
+    if(n<2){ el.textContent=''; return; }
+    var v1=($('cpc-venc1')||{}).value || addMes(($('cp-data')||{}).value||hj(),1);
+    var t=totalCompra();
+    el.textContent = (t>0 ? resumo(t,n,v1) : n+' parcelas mensais (adicione os itens para ver os valores)') + (($('cpc-venc1')||{}).value?'':' · 1o vencimento sugerido: 1 mes apos a compra');
+  }
+  function injCompra(){
+    var pg=$('cp-pgto'); if(!pg || $('cpc-parcelas')) return;
+    var f=pg.closest('.field'); if(!f) return;
+    var d=document.createElement('div'); d.className='field akp-parc-field';
+    d.innerHTML='<label>Parcelas</label><input type="number" id="cpc-parcelas" min="1" max="'+MAX+'" step="1" value="1">'+
+      '<div id="cpc-venc-wrap" style="display:none;margin-top:6px;"><label style="font-size:11px;color:var(--text3);">1o vencimento</label><input type="date" id="cpc-venc1"></div>'+
+      '<div id="cpc-prev" style="font-size:11px;color:var(--text3);margin-top:4px;"></div>';
+    f.parentNode.insertBefore(d, f.nextSibling);
+    ['input','change'].forEach(function(ev){ ['cpc-parcelas','cpc-venc1','cp-data'].forEach(function(id){ var e=$(id); if(e) e.addEventListener(ev,prevCompra); }); });
+  }
+  envolver('calcTotalGeralCompra', function(o,t,a){ var r=o.apply(t,a); try{ prevCompra(); }catch(e){} return r; });
+  envolver('limparFormCompra', function(o,t,a){
+    var r=o.apply(t,a);
+    try{ injCompra(); var p=$('cpc-parcelas'); if(p) p.value=1; var v=$('cpc-venc1'); if(v) v.value=''; prevCompra(); }catch(e){}
+    return r;
+  });
+
+  /* expande a conta unica da compra em N parcelas (chamada de dentro de salvarCompra) */
+  function expandirCompra(base){
+    var n=nCompra(); if(n<2) return [base];
+    var v1=($('cpc-venc1')||{}).value || addMes(base.data||hj(),1);
+    var p=plano(base.valor,n,v1), grupo=base.id;
+    return p.map(function(x,i){
+      return Object.assign({}, base, { id:base.id+i, desc:base.desc+' - Parcela '+x.num+'/'+n, valor:x.valor, venc:x.venc, status:'pendente',
+        parcNum:x.num, parcTotal:n, parcGrupo:grupo });
+    });
+  }
+
+  /* ================= CONTAS A PAGAR (aba Contas a Pagar) ================= */
+  function formCP(){ return document.querySelector('#tab-contaspagar #form-conta-pagar'); }
+  function nCP(){ var f=formCP(); var e=f&&f.querySelector('#cp-parcelas'); return normN(e?e.value:1); }
+  function prevCP(){
+    var f=formCP(); if(!f) return; var el=f.querySelector('#cp-parc-prev'); if(!el) return;
+    var n=nCP(), v=parseFloat((f.querySelector('#cp-valor')||{}).value)||0, v1=(f.querySelector('#cp-venc')||{}).value||'';
+    el.textContent = n>1 ? (v>0&&v1 ? resumo(v,n,v1) : 'Informe valor e vencimento (da 1a parcela) para ver as parcelas.') : '';
+  }
+  function injCP(){
+    var f=formCP(); if(!f || f.querySelector('#cp-parcelas')) return;
+    var venc=f.querySelector('#cp-venc'); if(!venc) return;
+    var fd=venc.closest('.field'); if(!fd) return;
+    var d=document.createElement('div'); d.className='field akp-parc-field';
+    d.innerHTML='<label>Parcelas (valor = total)</label><input type="number" id="cp-parcelas" min="1" max="'+MAX+'" step="1" value="1">'+
+      '<div id="cp-parc-prev" style="font-size:11px;color:var(--text3);margin-top:4px;"></div>';
+    fd.parentNode.insertBefore(d, fd.nextSibling);
+    ['input','change'].forEach(function(ev){ ['cp-parcelas','cp-valor','cp-venc'].forEach(function(id){ var e=f.querySelector('#'+id); if(e) e.addEventListener(ev,prevCP); }); });
+  }
+  function resetCP(){ var f=formCP(); var e=f&&f.querySelector('#cp-parcelas'); if(e) e.value=1; prevCP(); }
+  envolver('abrirFormContaPagar', function(o,t,a){ var r=o.apply(t,a); try{ injCP(); if(a[0]<0) resetCP(); }catch(e){} return r; });
+  envolver('showFormContaPagar', function(o,t,a){ var r=o.apply(t,a); try{ injCP(); var f=formCP(), e=f&&f.querySelector('#cp-parcelas'); if(e){ e.value=1; e.disabled = (typeof _cpEditIdx!=='undefined' && _cpEditIdx>=0); } prevCP(); }catch(e){} return r; });
+  envolver('salvarContaPagar', function(o,t,a){
+    var f=formCP();
+    /* So assume o salvamento de lancamento NOVO feito no formulario da aba Contas a Pagar.
+       Edicao e o formulario do Financeiro seguem no codigo original. */
+    if(!f || f.style.display==='none' || (typeof _cpEditIdx!=='undefined' && _cpEditIdx>=0)) return o.apply(t,a);
+    var q=function(id){ return f.querySelector('#'+id); };
+    var desc=up((q('cp-desc')||{}).value), valor=parseFloat((q('cp-valor')||{}).value)||0, venc=(q('cp-venc')||{}).value||'';
+    if(!desc){ alert('Informe a descricao.'); return; }
+    if(!valor){ alert('Informe o valor.'); return; }
+    if(!venc){ alert('Informe o vencimento.'); return; }
+    var n=nCP();
+    var mes=venc.slice(0,7);
+    var dup=contasPagar.some(function(c){ return (c.desc||'').toUpperCase()===desc && (c.venc||'').slice(0,7)===mes; });
+    if(n===1 && dup && !confirm('ATENCAO: Ja existe uma conta a pagar\n"'+desc+'"\npara o mes '+mes+'.\n\nDeseja lancar outra mesmo assim?')) return;
+    if(n>1){
+      var dupP=contasPagar.some(function(c){ return (c.desc||'').toUpperCase().indexOf(desc+' - PARCELA ')===0 && c.parcTotal===n; });
+      if(dupP && !confirm('ATENCAO: Ja existem parcelas lancadas para "'+desc+'" (em '+n+'x).\n\nDeseja lancar um novo parcelamento mesmo assim?')) return;
+    }
+    var sel=q('cp-credor-sel'), inp=q('cp-credor'), forn='';
+    if(sel){ forn = sel.value==='manual' ? (inp?inp.value:'') : (sel.selectedIndex>0 ? sel.options[sel.selectedIndex].text : ''); }
+    forn=up(forn);
+    var base={ desc:desc, valor:valor, venc:venc, forn:forn, cat:(q('cp-cat')||{}).value||'fixo', recorr:'unica',
+               obs:up((q('cp-obs-cp')||{}).value), status:'pendente', data:hj() };
+    var p=plano(valor,n,venc), grupo=Date.now();
+    for(var i=n-1;i>=0;i--){
+      var c=Object.assign({}, base, { id:grupo+i, valor:p[i].valor, venc:p[i].venc });
+      if(n>1){ c.desc=desc+' - Parcela '+p[i].num+'/'+n; c.parcNum=p[i].num; c.parcTotal=n; c.parcGrupo=grupo; }
+      contasPagar.unshift(c);
+    }
+    S.set('contas_pagar', contasPagar);
+    f.style.display='none';
+    try{ _cpEditIdx=-1; }catch(e){}
+    resetCP();
+    if(typeof renderContasPagar==='function') renderContasPagar();
+    if(typeof renderKpisCP==='function') renderKpisCP();
+    if(typeof renderFinKPIs==='function') renderFinKPIs();
+    if(n>1) alert(n+' parcelas criadas em Contas a Pagar:\n'+p.map(function(x){ return x.num+'/'+n+'  '+brl(x.valor)+'  venc. '+dbr(x.venc); }).join('\n'));
+  });
+
+  /* ---- API / init ---- */
+  window.AKPParcelas = { dividir:dividir, addMes:addMes, plano:plano, resumo:resumo, normN:normN, expandirCompra:expandirCompra, MAX:MAX };
+  function init(){
+    try{ injFat(); injCompra(); injCP(); prevCompra(); }catch(e){ console.warn('akp-parcelas init', e); }
+    var st=statusSel(); if(st) st.addEventListener('change', function(){ window.gerarParcelas(); });
+    try{ window.toggleParcelas(); }catch(e){}
+  }
+  if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', init); else init();
+})();
+</script>
+
 </body>
 </html>
