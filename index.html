@@ -3091,10 +3091,14 @@ function gerarReciboVenda(vendaId) {
   var dataPgto = v.dataPagamento ? fmtD(v.dataPagamento) : '';
   var fatsV    = faturas.filter(function(f){ return f.vendaId === v.id; });
   var desconto = fatsV.reduce(function(s,f){ return s+(f.valorDesconto||0); },0);
-  var valorLiq = v.valor||0;
-  var valorBruto = valorLiq + desconto;
+  if(!desconto && v.desconto > 0) desconto = parseFloat(v.desconto)||0;
   var itens    = v.itens && v.itens.length ? v.itens :
     [{nome: (v.prodNome||'PRODUTO').toUpperCase(), qtd:v.qtd||1, precoUnit:v.valor||0, total:v.valor||0}];
+  // O desconto e dado na baixa e a venda continua com o valor cheio (v.valor = soma dos itens).
+  // Subtotal = valor cheio; total = subtotal - desconto. (Se algum dia v.valor ja vier liquido, a soma dos itens denuncia.)
+  var somaItens = itens.reduce(function(t,it){ return t + (parseFloat(it.total)||((it.precoUnit||0)*(it.qtd||1))); },0);
+  var valorBruto = (desconto > 0 && Math.abs(somaItens - ((v.valor||0) + desconto)) < 0.01) ? somaItens : (v.valor||0);
+  var valorLiq = parseFloat((valorBruto - desconto).toFixed(2));
 
   function desenharVia(yOff, labelVia) {
     var y = yOff;
