@@ -18903,6 +18903,7 @@ document.addEventListener('DOMContentLoaded', function() {
   var CAT_DESP = { variavel:'vendas', marketing:'vendas', fixo:'admin', manutencao:'manut', outro:'outras', outros:'outras' };
   // imposto -> deducao da receita ; investimento -> fora do resultado (ativo) ; tipo 'compra' -> fora (ja entra em custo/investimento)
 
+  function vidaAnos(){ try{ var v=(typeof cfg!=='undefined'&&cfg&&cfg.vidaImpressoraAnos!=null)?parseFloat(cfg.vidaImpressoraAnos):5; return (isFinite(v)&&v>=0)?v:5; }catch(e){ return 5; } }
   var ST = { de:'', ate:'', preset:'mes', base:'compras', vista:'resumo' };
 
   /* ---------- CALCULO ---------- */
@@ -18984,6 +18985,23 @@ document.addEventListener('DOMContentLoaded', function() {
       else { R.insumos+=v; det('insumos',d,nome,v); }
     });
 
+    // depreciacao linear das impressoras (vida util configuravel; 0 = nao deprecia)
+    var vida = vidaAnos(); R.deprec = 0;
+    if(vida>0){
+      var nMes = Math.round(vida*12);
+      C.forEach(function(c){
+        var tipo=String(c.tipo||'').toLowerCase(); if(!(tipo==='impressora' || /IMPRESSORA/.test(up(c.desc)))) return;
+        var v=(c.total!=null&&c.total!=='')?(+c.total||0):((+c.preco||0)*(+c.qtd||1)); if(!(v>0) || !c.data) return;
+        var a=P(c.data), mensal=v/nMes, soma=0, y=a.y, m=a.m;
+        for(var i=0;i<nMes;i++){
+          var ini=iso(y,m,1), fim=iso(y,m,ult(y,m));
+          if(ini>ate) break;
+          if(fim>=de){ var o1=ini<de?de:ini, o2=fim>ate?ate:fim; soma+=mensal*((difDias(o1,o2)+1)/ult(y,m)); }
+          m++; if(m>12){m=1;y++;}
+        }
+        if(soma>0.004){ R.deprec+=soma; det('deprec',c.data,(c.desc||'Impressora')+' — '+money(v)+' em '+nMes+' meses',soma); }
+      });
+    }
     R.cobertura = R.itensRec>0 ? R.itensComCusto/R.itensRec*100 : 0;
     // demonstracao
     R.bruta = R.vendas+R.consig+R.avulsas;
@@ -18991,7 +19009,7 @@ document.addEventListener('DOMContentLoaded', function() {
     R.liq = R.bruta-R.deducoes;
     R.cpv = ST.base==='cadastrado' ? R.cadastrado : (R.filamentos+R.insumos);
     R.lucroBruto = R.liq-R.cpv;
-    R.despOper = R.dVendas+R.dAdmin+R.dManut+R.dOutras;
+    R.despOper = R.dVendas+R.dAdmin+R.dManut+R.dOutras+R.deprec;
     R.resultado = R.lucroBruto-R.despOper;
     R.det=D;
     return R;
@@ -19030,6 +19048,7 @@ document.addEventListener('DOMContentLoaded', function() {
     I('Despesas administrativas (fixas)',R.dAdmin,'dAdmin',-1,true);
     I('Manutencao e reparos',R.dManut,'dManut',-1,true);
     I('Outras despesas',R.dOutras,'dOutras',-1,true);
+    I('Depreciacao das impressoras',R.deprec,'deprec',-1,true);
     T('(=) Total das despesas operacionais',R.despOper);
     T('(=) RESULTADO LIQUIDO DO PERIODO',R.resultado,true,true);
     return L;
@@ -19080,7 +19099,7 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     if(R.nCanc) a.push(R.nCanc+' venda(s) cancelada(s) ('+money(R.canceladas)+') ficaram fora da receita.');
     if(R.dupAvulsas) a.push(R.dupAvulsas+' fatura(s) avulsa(s) igual(is) a uma venda ja lancada foram ignoradas para nao contar a receita duas vezes.');
-    if(R.invest) a.push('Investimentos ('+money(R.invest)+') ficam fora do resultado por serem ativo; a depreciacao so entra se estiver no custo cadastrado do produto.');
+    if(R.invest) a.push('Investimentos ('+money(R.invest)+') ficam fora do resultado por serem ativo; so a depreciacao das impressoras entra (linha propria nas despesas). Se tambem usar custo cadastrado por produto com depreciacao embutida, ha risco de contar duas vezes.');
     return a;
   }
 
@@ -19154,6 +19173,7 @@ document.addEventListener('DOMContentLoaded', function() {
      '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-bottom:10px;font-size:12px;color:var(--text3);">'+
        'Mes: <input type="month" id="dre-mes" style="'+st+'"> ou de <input type="date" id="dre-de" style="'+st+'"> ate <input type="date" id="dre-ate" style="'+st+'">'+
        '<span style="margin-left:6px;">Custo:</span><select id="dre-base" style="'+st+'"><option value="compras">Compras de insumos (recomendado)</option><option value="cadastrado">Custo cadastrado dos produtos</option></select>'+
+       '<span>Vida util impressoras (anos):</span><input type="number" id="dre-vida" min="0" max="20" step="0.5" style="'+st+'width:70px;" title="0 = nao depreciar">'+
        '<span>Visao:</span><select id="dre-vista" style="'+st+'"><option value="resumo">Periodo x anterior</option><option value="mensal">Mes a mes</option></select></div>'+
      '<div id="dre-corpo"></div>'+
      '<details style="margin-top:1.25rem;"><summary style="cursor:pointer;font-size:12px;font-weight:700;color:var(--text2);">Como o sistema classifica receitas e despesas (plano de contas)</summary>'+
@@ -19166,7 +19186,8 @@ document.addEventListener('DOMContentLoaded', function() {
       ['Contas a pagar — categoria Imposto/Taxa','Dedução: impostos e taxas (DAS/MEI)','Vencimento'],
       ['Compras de filamento','CPV — filamentos (materia-prima)','Data da compra'],
       ['Compras de acessorios/insumos','CPV — acessorios e insumos','Data da compra'],
-      ['Compras de impressoras e contas "Investimento"','FORA do resultado (ativo/investimento) — aparece so no aviso','—'],
+      ['Compras de impressoras','FORA do resultado como compra (ativo); entram por depreciacao linear mensal (vida util ajustavel acima)','Mes da compra em diante'],
+      ['Contas a pagar da categoria "Investimento"','FORA do resultado (ativo) — aparecem no bloco de investimentos, sem depreciar','—'],
       ['Contas a pagar geradas por compras (tipo compra)','FORA (evita contar duas vezes: ja entram pelas compras)','—'],
       ['Contas a pagar — Variavel e Marketing','Despesas com vendas','Vencimento'],
       ['Contas a pagar — Fixo','Despesas administrativas','Vencimento'],
@@ -19179,6 +19200,8 @@ document.addEventListener('DOMContentLoaded', function() {
     $('dre-mes').addEventListener('change',function(){ if(!this.value) return; var a=this.value.split('-'); ST.de=iso(+a[0],+a[1],1); ST.ate=iso(+a[0],+a[1],ult(+a[0],+a[1])); ST.preset=''; sync(); render(); });
     $('dre-base').addEventListener('change',function(){ ST.base=this.value; render(); });
     $('dre-vista').addEventListener('change',function(){ ST.vista=this.value; render(); });
+    $('dre-vida').value=vidaAnos();
+    $('dre-vida').addEventListener('change',function(){ var v=parseFloat(this.value); if(!isFinite(v)||v<0) v=5; if(v>20) v=20; this.value=v; try{ cfg.vidaImpressoraAnos=v; S.set('cfg',cfg); }catch(e){} render(); });
     $('dre-imprimir').addEventListener('click',imprimir);
     setPreset('mes');
   }
