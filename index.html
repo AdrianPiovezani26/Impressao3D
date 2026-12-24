@@ -16583,9 +16583,18 @@ document.addEventListener('DOMContentLoaded', function() {
     }
     var el=document.getElementById('akp-dash-prod-lista'); if(!el) return; var l=niveis();
     if(!l.length){ el.innerHTML='<div class="dash-empty"><i class="ti ti-packages"></i>Nenhum produto com controle de estoque. Em Produtos, use "Estoque dos lotes".</div>'; return; }
-    el.innerHTML=l.slice(0,10).map(function(x){
+    function brl(v){ return 'R$ '+(parseFloat(v)||0).toFixed(2).replace('.',','); }
+    var totC=0, totP=0, semCusto=0;
+    l.forEach(function(x){
+      var q=Math.max(0,x.s), c=parseFloat(x.p.custoNum)||0, pr=parseFloat(x.p.precoNum)||0;
+      x.vc=c*q; x.vp=pr*q; totC+=x.vc; totP+=x.vp; if(q>0&&!c) semCusto++;
+    });
+    el.innerHTML='<div style="display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:12px;padding:2px 0 8px;border-bottom:1px solid var(--border);margin-bottom:4px;" title="Valor das peças em estoque: a custo (o que você gastou) e a preço de venda (o que pode receber)">'+
+      '<span style="color:var(--text3);">Parado em estoque</span><span><b>'+brl(totC)+'</b> <span style="color:var(--text3);">a custo</span> · <b style="color:var(--neon);">'+brl(totP)+'</b> <span style="color:var(--text3);">a preço de venda</span></span></div>'+
+      (semCusto?'<div style="font-size:11px;color:var(--amber-text);padding:2px 0 6px;">'+semCusto+' produto(s) com estoque e sem custo cadastrado: o total a custo está subestimado.</div>':'')+
+      l.slice(0,10).map(function(x){
       var cor=x.nivel===0?'var(--red-text)':(x.nivel===1?'var(--amber-text)':'var(--neon)');
-      return '<div class="dash-item"><div class="nome">'+esc(x.p.nome)+'</div><div style="display:flex;gap:10px;align-items:center;font-size:12px;"><span style="color:var(--text3);">Estoque '+x.s+'</span>'+(x.r>0?'<span style="color:var(--amber-text);">Reservado '+x.r+'</span>':'')+'<span class="valor" style="color:'+cor+';">Disponível '+x.d+'</span></div></div>';
+      return '<div class="dash-item"><div class="nome">'+esc(x.p.nome)+'</div><div style="display:flex;gap:10px;align-items:center;font-size:12px;flex-wrap:wrap;justify-content:flex-end;"><span style="color:var(--text3);">Estoque '+x.s+(x.vp>0?' · '+brl(x.vp):'')+'</span>'+(x.r>0?'<span style="color:var(--amber-text);">Reservado '+x.r+'</span>':'')+'<span class="valor" style="color:'+cor+';">Disponível '+x.d+'</span></div></div>';
     }).join('');
   }
   function alertaDash(){
